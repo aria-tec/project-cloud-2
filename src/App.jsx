@@ -1,122 +1,205 @@
-import { useState } from 'react'
-import reactLogo from './assets/react.svg'
-import viteLogo from './assets/vite.svg'
-import heroImg from './assets/hero.png'
-import './App.css'
+import { useEffect, useState } from 'react'
+import { supabase } from './lib/supabase'
 
-function App() {
-  const [count, setCount] = useState(0)
+export default function App() {
+  const [session, setSession] = useState(null)
+  const [todos, setTodos] = useState([])
+  const [email, setEmail] = useState('')
+  const [password, setPassword] = useState('')
+  const [task, setTask] = useState('')
+  const [message, setMessage] = useState('')
+  const [loading, setLoading] = useState(false)
+
+  useEffect(() => {
+    supabase.auth.getSession().then(({ data }) => {
+      setSession(data.session)
+    })
+
+    const {
+      data: { subscription },
+    } = supabase.auth.onAuthStateChange((_event, nextSession) => {
+      setSession(nextSession)
+      if (!nextSession) {
+        setTodos([])
+      }
+    })
+
+    return () => subscription.unsubscribe()
+  }, [])
+
+  useEffect(() => {
+    if (session?.user) {
+      fetchTodos()
+    }
+  }, [session])
+
+  async function fetchTodos() {
+    const { data, error } = await supabase
+      .from('todos')
+      .select('id, task, is_done, created_at')
+      .order('created_at', { ascending: false })
+
+    if (error) {
+      setMessage(error.message)
+      return
+    }
+
+    setTodos(data ?? [])
+  }
+
+  async function handleSignUp(event) {
+    event.preventDefault()
+    setLoading(true)
+    setMessage('')
+
+    const { error } = await supabase.auth.signUp({
+      email,
+      password,
+    })
+
+    if (error) {
+      setMessage(error.message)
+    } else {
+      setMessage('Registrasi berhasil. Cek email verifikasi jika confirm email aktif.')
+    }
+
+    setLoading(false)
+  }
+
+  async function handleSignIn(event) {
+    event.preventDefault()
+    setLoading(true)
+    setMessage('')
+
+    const { error } = await supabase.auth.signInWithPassword({
+      email,
+      password,
+    })
+
+    if (error) {
+      setMessage(error.message)
+    } else {
+      setMessage('Login berhasil.')
+    }
+
+    setLoading(false)
+  }
+
+  async function handleSignOut() {
+    const { error } = await supabase.auth.signOut()
+    if (error) {
+      setMessage(error.message)
+    }
+  }
+
+  async function handleAddTodo(event) {
+    event.preventDefault()
+
+    if (!task.trim() || !session?.user) {
+      return
+    }
+
+    const { error } = await supabase.from('todos').insert({
+      user_id: session.user.id,
+      task: task.trim(),
+    })
+
+    if (error) {
+      setMessage(error.message)
+      return
+    }
+
+    setTask('')
+    fetchTodos()
+  }
+
+  async function handleToggleTodo(todo) {
+    const { error } = await supabase
+      .from('todos')
+      .update({ is_done: !todo.is_done })
+      .eq('id', todo.id)
+
+    if (error) {
+      setMessage(error.message)
+      return
+    }
+
+    fetchTodos()
+  }
 
   return (
-    <>
-      <section id="center">
-        <div className="hero">
-          <img src={heroImg} className="base" width="170" height="179" alt="" />
-          <img src={reactLogo} className="framework" alt="React logo" />
-          <img src={viteLogo} className="vite" alt="Vite logo" />
-        </div>
-        <div>
-          <h1>Get started</h1>
-          <p>
-            Edit <code>src/App.jsx</code> and save to test <code>HMR</code>
-          </p>
-        </div>
-        <button
-          type="button"
-          className="counter"
-          onClick={() => setCount((count) => count + 1)}
-        >
-          Count is {count}
-        </button>
-      </section>
+    <main style={{ maxWidth: 720, margin: '40px auto', fontFamily: 'sans-serif' }}>
+      <h1>React + Supabase + Vercel</h1>
+      <p>Demo todo app dengan auth dan database Supabase.</p>
 
-      <div className="ticks"></div>
+      {message && <p>{message}</p>}
 
-      <section id="next-steps">
-        <div id="docs">
-          <svg className="icon" role="presentation" aria-hidden="true">
-            <use href="/icons.svg#documentation-icon"></use>
-          </svg>
-          <h2>Documentation</h2>
-          <p>Your questions, answered</p>
-          <ul>
-            <li>
-              <a href="https://vite.dev/" target="_blank">
-                <img className="logo" src={viteLogo} alt="" />
-                Explore Vite
-              </a>
-            </li>
-            <li>
-              <a href="https://react.dev/" target="_blank">
-                <img className="button-icon" src={reactLogo} alt="" />
-                Learn more
-              </a>
-            </li>
+      {!session ? (
+        <form onSubmit={handleSignIn} style={{ display: 'grid', gap: 12 }}>
+          <input
+            type="email"
+            placeholder="Email"
+            value={email}
+            onChange={(event) => setEmail(event.target.value)}
+          />
+          <input
+            type="password"
+            placeholder="Password"
+            value={password}
+            onChange={(event) => setPassword(event.target.value)}
+          />
+
+          <div style={{ display: 'flex', gap: 12 }}>
+            <button type="submit" disabled={loading}>
+              Login
+            </button>
+            <button type="button" onClick={handleSignUp} disabled={loading}>
+              Register
+            </button>
+          </div>
+        </form>
+      ) : (
+        <>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+            <p>Login sebagai: {session.user.email}</p>
+            <button onClick={handleSignOut}>Logout</button>
+          </div>
+
+          <form onSubmit={handleAddTodo} style={{ display: 'flex', gap: 12, marginBottom: 24 }}>
+            <input
+              type="text"
+              placeholder="Tambah todo"
+              value={task}
+              onChange={(event) => setTask(event.target.value)}
+              style={{ flex: 1 }}
+            />
+            <button type="submit">Tambah</button>
+          </form>
+
+          <ul style={{ padding: 0, listStyle: 'none', display: 'grid', gap: 12 }}>
+            {todos.map((todo) => (
+              <li
+                key={todo.id}
+                style={{
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  padding: 12,
+                  border: '1px solid #ddd',
+                  borderRadius: 12,
+                }}
+              >
+                <span style={{ textDecoration: todo.is_done ? 'line-through' : 'none' }}>
+                  {todo.task}
+                </span>
+                <button onClick={() => handleToggleTodo(todo)}>
+                  {todo.is_done ? 'Batalkan' : 'Selesai'}
+                </button>
+              </li>
+            ))}
           </ul>
-        </div>
-        <div id="social">
-          <svg className="icon" role="presentation" aria-hidden="true">
-            <use href="/icons.svg#social-icon"></use>
-          </svg>
-          <h2>Connect with us</h2>
-          <p>Join the Vite community</p>
-          <ul>
-            <li>
-              <a href="https://github.com/vitejs/vite" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#github-icon"></use>
-                </svg>
-                GitHub
-              </a>
-            </li>
-            <li>
-              <a href="https://chat.vite.dev/" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#discord-icon"></use>
-                </svg>
-                Discord
-              </a>
-            </li>
-            <li>
-              <a href="https://x.com/vite_js" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#x-icon"></use>
-                </svg>
-                X.com
-              </a>
-            </li>
-            <li>
-              <a href="https://bsky.app/profile/vite.dev" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#bluesky-icon"></use>
-                </svg>
-                Bluesky
-              </a>
-            </li>
-          </ul>
-        </div>
-      </section>
-
-      <div className="ticks"></div>
-      <section id="spacer"></section>
-    </>
+        </>
+      )}
+    </main>
   )
 }
-
-export default App
